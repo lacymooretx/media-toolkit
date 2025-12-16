@@ -297,4 +297,26 @@ public class ApiService
             return new();
         }
     }
+
+    // Feedback
+    public async Task<bool> IsFeedbackEnabledAsync()
+    {
+        try
+        {
+            var response = await _http.GetFromJsonAsync<FeedbackEnabledResponse>("/api/v1/feedback/enabled");
+            return response?.Enabled ?? false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<FeedbackResponse> SubmitFeedbackAsync(string title, string description, string feedbackType)
+    {
+        var request = new FeedbackRequest(title, description, feedbackType);
+        var response = await _http.PostAsJsonAsync("/api/v1/feedback", request);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<FeedbackResponse>())!;
+    }
 }

@@ -460,3 +460,61 @@ Added SVG conversion support to the image converter - both SVG to raster and ras
   - Use images with clear edges and high contrast
   - Adjust threshold to capture desired detail level
   - Increase turdsize to remove noise/speckles
+
+## 2025-12-16 - Feedback Feature (GitHub Issues Integration)
+
+### Session Summary
+Added a feedback button that creates GitHub issues from user submissions.
+
+### Implementation Details
+
+#### Architecture Decision
+- Chose backend proxy approach over direct frontend GitHub API calls
+- Reasons: Keeps GitHub token secure on server, allows adding user context to issues, rate limiting control
+
+#### Files Created/Modified
+
+**Backend:**
+- `app/core/config.py`: Added `github_token` and `github_repo` settings
+- `app/api/v1/feedback.py`: New file with endpoints:
+  - `POST /api/v1/feedback`: Creates GitHub issue with user feedback
+  - `GET /api/v1/feedback/enabled`: Checks if feedback system is configured
+- `app/api/v1/router.py`: Added feedback router
+
+**Frontend:**
+- `blazor-frontend/Models/Models.cs`: Added FeedbackRequest, FeedbackResponse, FeedbackEnabledResponse records
+- `blazor-frontend/Services/ApiService.cs`: Added SubmitFeedbackAsync() and IsFeedbackEnabledAsync() methods
+- `blazor-frontend/Layout/MainLayout.razor`: Added feedback button in header and modal form
+- `blazor-frontend/wwwroot/css/app.css`: Added modal, feedback-btn, and alert-error styles
+
+**Configuration:**
+- `.env.example`: Added GITHUB_TOKEN and GITHUB_REPO documentation
+- `.env`: Added GITHUB_TOKEN (needs user to fill in PAT) and GITHUB_REPO entries
+
+### GitHub Issue Format
+Issues are created with:
+- Title: `[TYPE] User's title` (TYPE = BUG, FEATURE, or FEEDBACK)
+- Body: User's description + metadata (submitter name, email, domain)
+- Labels: Type-specific label (`bug`, `enhancement`, or `feedback`) + `user-feedback`
+
+### Setup Requirements
+User needs to:
+1. Create GitHub Personal Access Token with `repo` scope
+2. Add token to `.env` as `GITHUB_TOKEN`
+3. Redeploy application
+
+### Deployment (15:15 UTC)
+- **Commands run**: `./deploy.sh`
+- **Result**: All containers rebuilt and started successfully
+- **Verification**: `curl https://media-toolkit.aspendora.com/api/v1/feedback/enabled` returns `{"enabled":false}`
+- **Status**: Endpoint working correctly, awaiting GitHub token configuration
+
+### GitHub Token Configuration (15:20 UTC)
+- Added GITHUB_TOKEN and GITHUB_REPO to docker-compose.prod.yml API environment
+- Deployed token and restarted API container
+- **Verification**: `curl https://media-toolkit.aspendora.com/api/v1/feedback/enabled` now returns `{"enabled":true}`
+
+### Current State
+- Feature fully deployed and enabled
+- Feedback button visible in header when authenticated
+- Users can submit feedback which creates GitHub issues in lacymooretx/media-toolkit repo

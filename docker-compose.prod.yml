@@ -67,6 +67,9 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       # Security
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
+      # GitHub (for feedback)
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_REPO=${GITHUB_REPO:-lacymooretx/media-toolkit}
       # App
       - DEBUG=false
     depends_on:

@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # Security
     encryption_key: str = ""  # Fernet key for encrypting sensitive data
 
+    # GitHub (for feedback/issues)
+    github_token: str = ""  # Personal access token with 'repo' scope
+    github_repo: str = "lacymooretx/media-toolkit"  # owner/repo format
+
     @property
     def allowed_domains_list(self) -> list[str]:
         """Parse comma-separated domains into a list."""

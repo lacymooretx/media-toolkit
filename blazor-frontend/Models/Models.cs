@@ -181,3 +181,21 @@ public record AiRemoveBackgroundRequest(
 public record AiDescribeRequest(
     [property: JsonPropertyName("source_key")] string SourceKey
 );
+
+// Feedback
+public record FeedbackRequest(
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("description")] string Description,
+    [property: JsonPropertyName("feedback_type")] string FeedbackType
+);
+
+public record FeedbackResponse(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("issue_number")] int? IssueNumber,
+    [property: JsonPropertyName("issue_url")] string? IssueUrl,
+    [property: JsonPropertyName("message")] string Message
+);
+
+public record FeedbackEnabledResponse(
+    [property: JsonPropertyName("enabled")] bool Enabled
+);

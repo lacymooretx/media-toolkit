@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @inject AuthStateProvider AuthState
 @inject NavigationManager Navigation
+@inject ApiService Api
 
 <div class="app-container">
     <header class="header">
@@ -15,6 +16,11 @@
         <div class="header-right">
             @if (AuthState.IsAuthenticated)
             {
+                <button class="feedback-btn" @onclick="OpenFeedback" title="Send Feedback">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                    </svg>
+                </button>
                 <div class="user-menu" @onclick="ToggleUserMenu">
                     <div class="avatar">@GetInitials()</div>
                     <span class="user-name">@AuthState.CurrentUser?.Name</span>
@@ -45,9 +51,84 @@
     <div class="sidebar-overlay" @onclick="CloseSidebar"></div>
 }
 
+@if (_feedbackOpen)
+{
+    <div class="modal-overlay" @onclick="CloseFeedback">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h3>Send Feedback</h3>
+                <button class="modal-close" @onclick="CloseFeedback">&times;</button>
+            </div>
+            <div class="modal-body">
+                @if (_feedbackSubmitted)
+                {
+                    <div class="feedback-success">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="48" height="48">
+                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                            <polyline points="22 4 12 14.01 9 11.01"/>
+                        </svg>
+                        <p>@_feedbackMessage</p>
+                        @if (_feedbackUrl != null)
+                        {
+                            <a href="@_feedbackUrl" target="_blank" class="btn btn-secondary">View on GitHub</a>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="form-group">
+                        <label class="form-label">Type</label>
+                        <select class="form-select" @bind="_feedbackType">
+                            <option value="feedback">General Feedback</option>
+                            <option value="bug">Bug Report</option>
+                            <option value="feature">Feature Request</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Title</label>
+                        <input type="text" class="form-input" @bind="_feedbackTitle" placeholder="Brief summary..." maxlength="100" />
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Description</label>
+                        <textarea class="form-input" rows="5" @bind="_feedbackDescription" placeholder="Tell us more..." maxlength="2000"></textarea>
+                    </div>
+                    @if (_feedbackError != null)
+                    {
+                        <div class="alert alert-error">@_feedbackError</div>
+                    }
+                }
+            </div>
+            @if (!_feedbackSubmitted)
+            {
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseFeedback">Cancel</button>
+                    <button class="btn btn-primary" @onclick="SubmitFeedback" disabled="@_feedbackSubmitting">
+                        @if (_feedbackSubmitting)
+                        {
+                            <span class="spinner" style="width:16px;height:16px;margin-right:0.5rem"></span>
+                        }
+                        Submit
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
 @code {
     private bool _sidebarOpen = false;
     private bool _userMenuOpen = false;
+
+    // Feedback state
+    private bool _feedbackOpen = false;
+    private bool _feedbackSubmitting = false;
+    private bool _feedbackSubmitted = false;
+    private string _feedbackType = "feedback";
+    private string _feedbackTitle = "";
+    private string _feedbackDescription = "";
+    private string? _feedbackError = null;
+    private string? _feedbackMessage = null;
+    private string? _feedbackUrl = null;
 
     private void ToggleSidebar() => _sidebarOpen = !_sidebarOpen;
     private void CloseSidebar() => _sidebarOpen = false;
@@ -66,5 +147,58 @@
     {
         await AuthState.LogoutAsync();
         Navigation.NavigateTo("/auth/logout", forceLoad: true);
+    }
+
+    private void OpenFeedback()
+    {
+        _feedbackOpen = true;
+        _feedbackSubmitted = false;
+        _feedbackType = "feedback";
+        _feedbackTitle = "";
+        _feedbackDescription = "";
+        _feedbackError = null;
+        _feedbackMessage = null;
+        _feedbackUrl = null;
+        _userMenuOpen = false;
+    }
+
+    private void CloseFeedback()
+    {
+        _feedbackOpen = false;
+    }
+
+    private async Task SubmitFeedback()
+    {
+        if (string.IsNullOrWhiteSpace(_feedbackTitle) || _feedbackTitle.Length < 5)
+        {
+            _feedbackError = "Please enter a title (at least 5 characters)";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_feedbackDescription) || _feedbackDescription.Length < 10)
+        {
+            _feedbackError = "Please enter a description (at least 10 characters)";
+            return;
+        }
+
+        _feedbackError = null;
+        _feedbackSubmitting = true;
+        StateHasChanged();
+
+        try
+        {
+            var response = await Api.SubmitFeedbackAsync(_feedbackTitle, _feedbackDescription, _feedbackType);
+            _feedbackSubmitted = true;
+            _feedbackMessage = response.Message;
+            _feedbackUrl = response.IssueUrl;
+        }
+        catch (Exception ex)
+        {
+            _feedbackError = "Failed to submit feedback. Please try again.";
+            Console.WriteLine($"Feedback error: {ex.Message}");
+        }
+        finally
+        {
+            _feedbackSubmitting = false;
+        }
     }
 }

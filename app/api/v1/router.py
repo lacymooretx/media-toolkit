@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.ai import router as ai_router
 from app.api.v1.analytics import router as analytics_router
+from app.api.v1.feedback import router as feedback_router
 from app.api.v1.images import router as images_router
 from app.api.v1.pdfs import router as pdfs_router
 from app.api.v1.security import router as security_router
@@ -20,6 +21,7 @@ router.include_router(videos_router)
 router.include_router(ai_router)
 router.include_router(analytics_router)
 router.include_router(security_router)
+router.include_router(feedback_router)
 
 
 @router.get("/")
