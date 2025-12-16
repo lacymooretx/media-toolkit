@@ -1,0 +1,204 @@
+# Production Docker Compose for docker.aspendora.com
+# Integrates with existing nginx-proxy and Let's Encrypt setup
+#
+# Deployment:
+#   1. Copy this project to /opt/docker/media-toolkit/
+#   2. Create .env file with production secrets
+#   3. Run: docker compose -f docker-compose.prod.yml up -d
+#
+# The nginx-proxy container handles SSL and routing based on VIRTUAL_HOST
+
+services:
+  # Internal nginx for routing between frontend and API
+  nginx:
+    image: nginx:alpine
+    container_name: media-toolkit-nginx
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    environment:
+      # nginx-proxy integration
+      - VIRTUAL_HOST=media-toolkit.aspendora.com
+      - VIRTUAL_PORT=80
+      - LETSENCRYPT_HOST=media-toolkit.aspendora.com
+      - LETSENCRYPT_EMAIL=admin@aspendora.com
+    depends_on:
+      - api
+      - frontend
+    restart: unless-stopped
+    networks:
+      - nginx-proxy
+      - media-toolkit-internal
+
+  # Blazor WASM frontend
+  frontend:
+    build: ./blazor-frontend
+    container_name: media-toolkit-frontend
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  # FastAPI backend
+  api:
+    build: .
+    container_name: media-toolkit-api
+    environment:
+      # Database
+      - POSTGRES_HOST=media-toolkit-db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=media_toolkit
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=media_toolkit
+      # Redis
+      - REDIS_URL=redis://media-toolkit-redis:6379
+      # MinIO
+      - MINIO_ENDPOINT=media-toolkit-minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY}
+      - MINIO_BUCKET=media-toolkit
+      - MINIO_SECURE=false
+      - MINIO_PUBLIC_URL=https://media-toolkit.aspendora.com/storage
+      # Auth
+      - AZURE_CLIENT_ID=${AZURE_CLIENT_ID}
+      - AZURE_CLIENT_SECRET=${AZURE_CLIENT_SECRET}
+      - AZURE_REDIRECT_URI=${AZURE_REDIRECT_URI:-https://media-toolkit.aspendora.com/auth/callback}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - ALLOWED_DOMAINS=${ALLOWED_DOMAINS:-aspendora.com,3endt.com,ir100.com}
+      # AI
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # Security
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
+      # App
+      - DEBUG=false
+    depends_on:
+      media-toolkit-db:
+        condition: service_healthy
+      media-toolkit-redis:
+        condition: service_healthy
+      media-toolkit-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  media-toolkit-db:
+    image: postgres:15-alpine
+    container_name: media-toolkit-db
+    environment:
+      - POSTGRES_USER=media_toolkit
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=media_toolkit
+    volumes:
+      - media_toolkit_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U media_toolkit -d media_toolkit"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  media-toolkit-redis:
+    image: redis:7-alpine
+    container_name: media-toolkit-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - media_toolkit_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  media-toolkit-worker:
+    build: .
+    container_name: media-toolkit-worker
+    command: celery -A app.worker worker --loglevel=info
+    environment:
+      # Database
+      - POSTGRES_HOST=media-toolkit-db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=media_toolkit
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=media_toolkit
+      # Redis
+      - REDIS_URL=redis://media-toolkit-redis:6379
+      # MinIO
+      - MINIO_ENDPOINT=media-toolkit-minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY}
+      - MINIO_BUCKET=media-toolkit
+      - MINIO_SECURE=false
+      - MINIO_PUBLIC_URL=https://media-toolkit.aspendora.com/storage
+      # AI
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    depends_on:
+      media-toolkit-db:
+        condition: service_healthy
+      media-toolkit-redis:
+        condition: service_healthy
+      media-toolkit-minio:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  media-toolkit-beat:
+    build: .
+    container_name: media-toolkit-beat
+    command: celery -A app.worker beat --loglevel=info
+    environment:
+      # Database
+      - POSTGRES_HOST=media-toolkit-db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=media_toolkit
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=media_toolkit
+      # Redis
+      - REDIS_URL=redis://media-toolkit-redis:6379
+    depends_on:
+      media-toolkit-redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+  media-toolkit-minio:
+    image: minio/minio:latest
+    container_name: media-toolkit-minio
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY}
+      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY}
+    volumes:
+      - media_toolkit_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - media-toolkit-internal
+
+volumes:
+  media_toolkit_postgres_data:
+  media_toolkit_redis_data:
+  media_toolkit_minio_data:
+
+networks:
+  # External network shared with nginx-proxy
+  nginx-proxy:
+    external: true
+  # Internal network for service communication
+  media-toolkit-internal:
+    driver: bridge

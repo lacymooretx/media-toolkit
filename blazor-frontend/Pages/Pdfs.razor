@@ -1,0 +1,196 @@
+@page "/pdfs"
+@attribute [Authorize]
+@inject ApiService Api
+@inject IJSRuntime JS
+
+<PageTitle>PDFs - Media Toolkit</PageTitle>
+
+<h2 class="mb-2">PDF Tools</h2>
+<p class="text-muted mb-3">Merge multiple PDFs or split a PDF into parts.</p>
+
+<div class="grid-2">
+    <div class="card">
+        <h3 class="card-title mb-2">Merge PDFs</h3>
+        <p class="text-sm text-muted mb-2">Select multiple PDFs to combine into one.</p>
+
+        <div class="dropzone" style="position: relative;">
+            <InputFile OnChange="HandleMergeFiles" multiple accept=".pdf"
+                       style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;" />
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+            </svg>
+            <p>Drop PDFs here or click to browse</p>
+        </div>
+
+        @if (_mergeFiles.Count > 0)
+        {
+            <div class="file-list mt-2">
+                @foreach (var file in _mergeFiles)
+                {
+                    <div class="file-item">
+                        <span class="file-name">@file.Filename</span>
+                        <button class="icon-btn danger" @onclick="() => _mergeFiles.Remove(file)">×</button>
+                    </div>
+                }
+            </div>
+            <button class="btn btn-primary mt-2" @onclick="MergePdfs" disabled="@(_merging || _mergeFiles.Count < 2)">
+                @if (_merging) { <span class="spinner" style="width:16px;height:16px"></span> }
+                Merge @_mergeFiles.Count PDFs
+            </button>
+        }
+    </div>
+
+    <div class="card">
+        <h3 class="card-title mb-2">Split PDF</h3>
+        <p class="text-sm text-muted mb-2">Split a PDF by page ranges.</p>
+
+        <div class="dropzone" style="position: relative;">
+            <InputFile OnChange="HandleSplitFile" accept=".pdf"
+                       style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;" />
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+            </svg>
+            <p>Drop PDF here or click to browse</p>
+        </div>
+
+        @if (_splitFile != null)
+        {
+            <div class="file-item mt-2">
+                <span class="file-name">@_splitFile.Filename</span>
+            </div>
+
+            <div class="form-group mt-2">
+                <label class="form-label">Page Ranges</label>
+                <input type="text" class="form-input" placeholder="e.g., 1-5, 8, 10-12" @bind="_splitRanges" />
+            </div>
+
+            <button class="btn btn-primary" @onclick="SplitPdf" disabled="@(_splitting || string.IsNullOrWhiteSpace(_splitRanges))">
+                @if (_splitting) { <span class="spinner" style="width:16px;height:16px"></span> }
+                Split PDF
+            </button>
+        }
+    </div>
+</div>
+
+@if (_jobs.Count > 0)
+{
+    <div class="card mt-2">
+        <h3 class="card-title mb-2">Jobs</h3>
+        <div class="file-list">
+            @foreach (var job in _jobs)
+            {
+                <div class="job-item">
+                    <div class="job-info">
+                        <span class="job-id">@job.JobId[..8]...</span>
+                        <span class="badge @GetStatusBadge(job.Status)">@job.Status</span>
+                    </div>
+                    @if (job.Status == "completed")
+                    {
+                        <button class="btn btn-secondary" @onclick="() => DownloadResult(job.JobId)">Download</button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<UploadedFile> _mergeFiles = new();
+    private UploadedFile? _splitFile;
+    private string _splitRanges = "";
+    private List<JobStatus> _jobs = new();
+    private bool _merging, _splitting;
+
+    private async Task HandleMergeFiles(InputFileChangeEventArgs e)
+    {
+        foreach (var file in e.GetMultipleFiles(20))
+        {
+            var uploaded = await UploadFile(file);
+            if (uploaded != null) _mergeFiles.Add(uploaded);
+        }
+    }
+
+    private async Task HandleSplitFile(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        _splitFile = await UploadFile(file);
+    }
+
+    private async Task<UploadedFile?> UploadFile(IBrowserFile browserFile)
+    {
+        try
+        {
+            var session = await Api.InitUploadAsync(browserFile.Name, browserFile.Size, "application/pdf");
+            using var stream = browserFile.OpenReadStream(100 * 1024 * 1024);
+            var buffer = new byte[session.ChunkSize];
+            int chunkIndex = 0;
+
+            while (true)
+            {
+                var bytesRead = await stream.ReadAsync(buffer);
+                if (bytesRead == 0) break;
+                var chunk = new byte[bytesRead];
+                Array.Copy(buffer, chunk, bytesRead);
+                var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(chunk));
+                await Api.UploadChunkAsync(session.SessionId, chunkIndex++, chunk, hash);
+            }
+
+            return await Api.CompleteUploadAsync(session.SessionId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Upload error: {ex.Message}");
+            return null;
+        }
+    }
+
+    private async Task MergePdfs()
+    {
+        _merging = true;
+        try
+        {
+            var job = await Api.MergePdfsAsync(_mergeFiles.Select(f => f.Key).ToArray());
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _merging = false; }
+    }
+
+    private async Task SplitPdf()
+    {
+        if (_splitFile == null) return;
+        _splitting = true;
+        try
+        {
+            var job = await Api.SplitPdfAsync(_splitFile.Key, _splitRanges);
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _splitting = false; }
+    }
+
+    private async Task PollJobs()
+    {
+        while (_jobs.Any(j => j.Status is "pending" or "processing" or "submitted"))
+        {
+            await Task.Delay(2000);
+            for (int i = 0; i < _jobs.Count; i++)
+                if (_jobs[i].Status is "pending" or "processing" or "submitted")
+                    try { _jobs[i] = await Api.GetPdfJobStatusAsync(_jobs[i].JobId); } catch { }
+            StateHasChanged();
+        }
+    }
+
+    private async Task DownloadResult(string jobId)
+    {
+        var url = await Api.GetPdfJobDownloadUrlAsync(jobId);
+        await JS.InvokeVoidAsync("open", url, "_blank");
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "completed" => "badge-green", "failed" => "badge-red", "processing" => "badge-yellow", _ => "badge-blue"
+    };
+}

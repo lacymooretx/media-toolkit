@@ -1,0 +1,215 @@
+@page "/ai"
+@attribute [Authorize]
+@inject ApiService Api
+@inject IJSRuntime JS
+
+<PageTitle>AI Editor - Media Toolkit</PageTitle>
+
+<h2 class="mb-2">AI Image Editor</h2>
+<p class="text-muted mb-3">Generate images, edit with AI, remove backgrounds, or get descriptions.</p>
+
+<div class="grid-2">
+    <div class="card">
+        <h3 class="card-title mb-2">Generate Image</h3>
+        <div class="form-group">
+            <label class="form-label">Prompt</label>
+            <textarea class="form-textarea" rows="3" placeholder="Describe the image you want to create..." @bind="_generatePrompt"></textarea>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Style</label>
+            <select class="form-select" @bind="_generateStyle">
+                <option value="">Default</option>
+                <option value="photorealistic">Photorealistic</option>
+                <option value="digital_art">Digital Art</option>
+                <option value="oil_painting">Oil Painting</option>
+                <option value="watercolor">Watercolor</option>
+                <option value="sketch">Sketch</option>
+                <option value="anime">Anime</option>
+                <option value="3d_render">3D Render</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Aspect Ratio</label>
+            <select class="form-select" @bind="_generateAspect">
+                <option value="square">Square (1:1)</option>
+                <option value="landscape">Landscape (16:9)</option>
+                <option value="portrait">Portrait (9:16)</option>
+                <option value="wide">Wide (21:9)</option>
+            </select>
+        </div>
+        <button class="btn btn-primary" @onclick="GenerateImage" disabled="@(_processing || string.IsNullOrWhiteSpace(_generatePrompt))">
+            @if (_processing) { <span class="spinner" style="width:16px;height:16px"></span> }
+            Generate Image
+        </button>
+    </div>
+
+    <div class="card">
+        <h3 class="card-title mb-2">Edit / Analyze Image</h3>
+        <div class="dropzone" style="position: relative;">
+            <InputFile OnChange="HandleFileSelected" accept="image/*"
+                       style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;" />
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <p>Drop image here or click to browse</p>
+        </div>
+
+        @if (_uploadedFile != null)
+        {
+            <div class="file-item mt-2">
+                <span class="file-name">@_uploadedFile.Filename</span>
+            </div>
+
+            <div class="form-group mt-2">
+                <label class="form-label">Edit Prompt (optional)</label>
+                <input type="text" class="form-input" placeholder="e.g., Make it sunset" @bind="_editPrompt" />
+            </div>
+
+            <div class="flex gap-1 mt-2">
+                <button class="btn btn-secondary" @onclick="EditImage" disabled="@(_processing || string.IsNullOrWhiteSpace(_editPrompt))">
+                    Edit
+                </button>
+                <button class="btn btn-secondary" @onclick="RemoveBackground" disabled="@_processing">
+                    Remove BG
+                </button>
+                <button class="btn btn-secondary" @onclick="DescribeImage" disabled="@_processing">
+                    Describe
+                </button>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_jobs.Count > 0)
+{
+    <div class="card mt-2">
+        <h3 class="card-title mb-2">AI Jobs</h3>
+        <div class="file-list">
+            @foreach (var job in _jobs)
+            {
+                <div class="job-item">
+                    <span class="job-id">@job.JobId[..8]...</span>
+                    <span class="badge @GetStatusBadge(job.Status)">@job.Status</span>
+                    @if (job.Status == "completed")
+                    {
+                        <button class="btn btn-secondary" @onclick="() => Download(job.JobId)">Download</button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private UploadedFile? _uploadedFile;
+    private List<JobStatus> _jobs = new();
+    private string _generatePrompt = "";
+    private string _generateStyle = "";
+    private string _generateAspect = "square";
+    private string _editPrompt = "";
+    private bool _processing;
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        try
+        {
+            var session = await Api.InitUploadAsync(file.Name, file.Size, file.ContentType);
+            using var stream = file.OpenReadStream(50 * 1024 * 1024);
+            var buffer = new byte[session.ChunkSize];
+            int idx = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer);
+                if (read == 0) break;
+                var chunk = new byte[read];
+                Array.Copy(buffer, chunk, read);
+                var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(chunk));
+                await Api.UploadChunkAsync(session.SessionId, idx++, chunk, hash);
+            }
+            _uploadedFile = await Api.CompleteUploadAsync(session.SessionId);
+        }
+        catch (Exception ex) { Console.WriteLine($"Error: {ex.Message}"); }
+    }
+
+    private async Task GenerateImage()
+    {
+        _processing = true;
+        try
+        {
+            var request = new AiGenerateRequest(
+                _generatePrompt,
+                string.IsNullOrEmpty(_generateStyle) ? null : _generateStyle,
+                _generateAspect
+            );
+            var job = await Api.GenerateImageAsync(request);
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task EditImage()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.EditImageAsync(new AiEditRequest(_uploadedFile.Key, _editPrompt));
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task RemoveBackground()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.RemoveBackgroundAsync(_uploadedFile.Key);
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task DescribeImage()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.DescribeImageAsync(_uploadedFile.Key);
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task PollJobs()
+    {
+        while (_jobs.Any(j => j.Status is "pending" or "processing" or "submitted"))
+        {
+            await Task.Delay(3000);
+            for (int i = 0; i < _jobs.Count; i++)
+                if (_jobs[i].Status is "pending" or "processing" or "submitted")
+                    try { _jobs[i] = await Api.GetAiJobStatusAsync(_jobs[i].JobId); } catch { }
+            StateHasChanged();
+        }
+    }
+
+    private async Task Download(string jobId)
+    {
+        var url = await Api.GetAiJobDownloadUrlAsync(jobId);
+        await JS.InvokeVoidAsync("open", url, "_blank");
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "completed" => "badge-green", "failed" => "badge-red", "processing" => "badge-yellow", _ => "badge-blue"
+    };
+}

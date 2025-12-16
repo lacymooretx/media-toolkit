@@ -1,0 +1,54 @@
+@page "/login"
+@layout EmptyLayout
+@inject NavigationManager Navigation
+@inject AuthStateProvider AuthState
+
+<PageTitle>Login - Media Toolkit</PageTitle>
+
+<div class="login-container">
+    <div class="login-card">
+        <h1>Media Toolkit</h1>
+        <p class="subtitle">Convert images, merge PDFs, process videos, and generate AI images.</p>
+
+        @if (_checking)
+        {
+            <div class="spinner"></div>
+            <p>Checking authentication...</p>
+        }
+        else
+        {
+            <button class="login-btn" @onclick="HandleLogin">
+                <svg class="ms-icon" viewBox="0 0 23 23" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path fill="#f25022" d="M1 1h10v10H1z"/>
+                    <path fill="#00a4ef" d="M1 12h10v10H1z"/>
+                    <path fill="#7fba00" d="M12 1h10v10H12z"/>
+                    <path fill="#ffb900" d="M12 12h10v10H12z"/>
+                </svg>
+                Sign in with Microsoft
+            </button>
+
+            <p class="domains">Authorized domains: aspendora.com, 3endt.com, ir100.com</p>
+        }
+    </div>
+</div>
+
+@code {
+    private bool _checking = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthState.InitializeAsync();
+
+        if (AuthState.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/");
+        }
+
+        _checking = false;
+    }
+
+    private void HandleLogin()
+    {
+        Navigation.NavigateTo("/auth/login", forceLoad: true);
+    }
+}

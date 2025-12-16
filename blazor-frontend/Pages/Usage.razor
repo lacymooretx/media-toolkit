@@ -1,0 +1,138 @@
+@page "/usage"
+@attribute [Authorize]
+@inject ApiService Api
+
+<PageTitle>Usage - Media Toolkit</PageTitle>
+
+<h2 class="mb-2">Usage Analytics</h2>
+<p class="text-muted mb-3">Track your operations and costs.</p>
+
+@if (_loading)
+{
+    <div class="loading-container" style="height: 200px">
+        <div class="spinner"></div>
+    </div>
+}
+else
+{
+    <div class="stat-grid">
+        <div class="stat-card">
+            <div class="label">Total Operations</div>
+            <div class="value">@(_stats?.TotalOperations ?? 0)</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">AI Operations</div>
+            <div class="value">@(_stats?.AiOperations ?? 0)</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">AI Cost</div>
+            <div class="value">$@(_stats?.AiCostUsd ?? "0.00")</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Storage Used</div>
+            <div class="value">@FormatBytes(_stats?.StorageBytes ?? 0)</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h3 class="card-title">Usage Trends</h3>
+            <select class="form-select" style="width: auto;" @bind="_days" @bind:after="LoadTrends">
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+        </div>
+
+        @if (_trends.Count == 0)
+        {
+            <p class="text-muted text-center">No data available for the selected period</p>
+        }
+        else
+        {
+            <table style="width: 100%; border-collapse: collapse;">
+                <thead>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <th style="text-align: left; padding: 0.75rem; color: var(--text-muted);">Date</th>
+                        <th style="text-align: right; padding: 0.75rem; color: var(--text-muted);">Operations</th>
+                        <th style="text-align: right; padding: 0.75rem; color: var(--text-muted);">AI Ops</th>
+                        <th style="text-align: right; padding: 0.75rem; color: var(--text-muted);">AI Cost</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var trend in _trends.Take(15))
+                    {
+                        <tr style="border-bottom: 1px solid var(--border);">
+                            <td style="padding: 0.75rem;">@FormatDate(trend.Date)</td>
+                            <td style="text-align: right; padding: 0.75rem;">@trend.Operations</td>
+                            <td style="text-align: right; padding: 0.75rem;">@trend.AiOperations</td>
+                            <td style="text-align: right; padding: 0.75rem;">$@trend.AiCost.ToString("F4")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+}
+
+@code {
+    private UsageStats? _stats;
+    private List<UsageTrend> _trends = new();
+    private bool _loading = true;
+    private int _days = 30;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        _loading = true;
+        try
+        {
+            _stats = await Api.GetUsageStatsAsync();
+            await LoadTrends();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading usage data: {ex.Message}");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadTrends()
+    {
+        try
+        {
+            _trends = await Api.GetUsageTrendsAsync(_days);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading trends: {ex.Message}");
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB", "TB" };
+        int order = 0;
+        double size = bytes;
+        while (size >= 1024 && order < sizes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+        return $"{size:0.##} {sizes[order]}";
+    }
+
+    private static string FormatDate(string dateStr)
+    {
+        if (DateTime.TryParse(dateStr, out var date))
+            return date.ToString("MMM d");
+        return dateStr;
+    }
+}

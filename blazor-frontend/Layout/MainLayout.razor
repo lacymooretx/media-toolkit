@@ -1,0 +1,70 @@
+@inherits LayoutComponentBase
+@inject AuthStateProvider AuthState
+@inject NavigationManager Navigation
+
+<div class="app-container">
+    <header class="header">
+        <div class="header-left">
+            <button class="menu-toggle" @onclick="ToggleSidebar">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+            <a href="/" class="logo">Media Toolkit</a>
+        </div>
+        <div class="header-right">
+            @if (AuthState.IsAuthenticated)
+            {
+                <div class="user-menu" @onclick="ToggleUserMenu">
+                    <div class="avatar">@GetInitials()</div>
+                    <span class="user-name">@AuthState.CurrentUser?.Name</span>
+                </div>
+                @if (_userMenuOpen)
+                {
+                    <div class="user-dropdown">
+                        <div class="dropdown-item disabled">@AuthState.CurrentUser?.Email</div>
+                        <hr />
+                        <div class="dropdown-item logout" @onclick="HandleLogout">Logout</div>
+                    </div>
+                }
+            }
+        </div>
+    </header>
+
+    <nav class="sidebar @(_sidebarOpen ? "open" : "")">
+        <NavMenu OnNavigate="CloseSidebar" />
+    </nav>
+
+    <main class="main-content">
+        @Body
+    </main>
+</div>
+
+@if (_sidebarOpen)
+{
+    <div class="sidebar-overlay" @onclick="CloseSidebar"></div>
+}
+
+@code {
+    private bool _sidebarOpen = false;
+    private bool _userMenuOpen = false;
+
+    private void ToggleSidebar() => _sidebarOpen = !_sidebarOpen;
+    private void CloseSidebar() => _sidebarOpen = false;
+    private void ToggleUserMenu() => _userMenuOpen = !_userMenuOpen;
+
+    private string GetInitials()
+    {
+        var name = AuthState.CurrentUser?.Name ?? "?";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+            return $"{parts[0][0]}{parts[1][0]}".ToUpper();
+        return parts.Length > 0 ? parts[0][0].ToString().ToUpper() : "?";
+    }
+
+    private async Task HandleLogout()
+    {
+        await AuthState.LogoutAsync();
+        Navigation.NavigateTo("/auth/logout", forceLoad: true);
+    }
+}

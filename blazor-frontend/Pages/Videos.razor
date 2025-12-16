@@ -1,0 +1,200 @@
+@page "/videos"
+@attribute [Authorize]
+@inject ApiService Api
+@inject IJSRuntime JS
+
+<PageTitle>Videos - Media Toolkit</PageTitle>
+
+<h2 class="mb-2">Video Tools</h2>
+<p class="text-muted mb-3">Extract audio, split videos, or compress files.</p>
+
+<div class="card mb-2">
+    <h3 class="card-title mb-2">Upload Video</h3>
+    <div class="dropzone" style="position: relative;">
+        <InputFile OnChange="HandleFileSelected" accept="video/*"
+                   style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="23 7 16 12 23 17 23 7"/>
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+        </svg>
+        <p>Drop video here or click to browse</p>
+        <p class="hint">MP4, MOV, AVI, MKV, WebM</p>
+    </div>
+
+    @if (_uploadedFile != null)
+    {
+        <div class="file-item mt-2">
+            <span class="file-name">@_uploadedFile.Filename</span>
+            <span class="file-meta">@FormatBytes(_uploadedFile.Size)</span>
+        </div>
+    }
+</div>
+
+@if (_uploadedFile != null)
+{
+    <div class="grid-2">
+        <div class="card">
+            <h3 class="card-title mb-2">Extract Audio</h3>
+            <div class="form-group">
+                <label class="form-label">Output Format</label>
+                <select class="form-select" @bind="_audioFormat">
+                    <option value="mp3">MP3</option>
+                    <option value="aac">AAC</option>
+                    <option value="wav">WAV</option>
+                    <option value="flac">FLAC</option>
+                </select>
+            </div>
+            <button class="btn btn-primary" @onclick="ExtractAudio" disabled="@_processing">
+                Extract Audio
+            </button>
+        </div>
+
+        <div class="card">
+            <h3 class="card-title mb-2">Split Video</h3>
+            <div class="form-group">
+                <label class="form-label">Number of Parts</label>
+                <input type="number" class="form-input" min="2" max="10" @bind="_splitParts" />
+            </div>
+            <button class="btn btn-primary" @onclick="SplitVideo" disabled="@_processing">
+                Split into @_splitParts Parts
+            </button>
+        </div>
+
+        <div class="card">
+            <h3 class="card-title mb-2">Compress Video</h3>
+            <div class="form-group">
+                <label class="form-label">Preset</label>
+                <select class="form-select" @bind="_compressPreset">
+                    <option value="web">Web (720p)</option>
+                    <option value="mobile">Mobile (480p)</option>
+                    <option value="high">High Quality (1080p)</option>
+                </select>
+            </div>
+            <button class="btn btn-primary" @onclick="CompressVideo" disabled="@_processing">
+                Compress Video
+            </button>
+        </div>
+    </div>
+}
+
+@if (_jobs.Count > 0)
+{
+    <div class="card mt-2">
+        <h3 class="card-title mb-2">Jobs</h3>
+        <div class="file-list">
+            @foreach (var job in _jobs)
+            {
+                <div class="job-item">
+                    <span class="job-id">@job.JobId[..8]...</span>
+                    <span class="badge @GetStatusBadge(job.Status)">@job.Status</span>
+                    @if (job.Status == "completed")
+                    {
+                        <button class="btn btn-secondary" @onclick="() => Download(job.JobId)">Download</button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private UploadedFile? _uploadedFile;
+    private List<JobStatus> _jobs = new();
+    private string _audioFormat = "mp3";
+    private int _splitParts = 2;
+    private string _compressPreset = "web";
+    private bool _processing;
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        try
+        {
+            var session = await Api.InitUploadAsync(file.Name, file.Size, file.ContentType);
+            using var stream = file.OpenReadStream(500 * 1024 * 1024);
+            var buffer = new byte[session.ChunkSize];
+            int idx = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer);
+                if (read == 0) break;
+                var chunk = new byte[read];
+                Array.Copy(buffer, chunk, read);
+                var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(chunk));
+                await Api.UploadChunkAsync(session.SessionId, idx++, chunk, hash);
+            }
+            _uploadedFile = await Api.CompleteUploadAsync(session.SessionId);
+        }
+        catch (Exception ex) { Console.WriteLine($"Error: {ex.Message}"); }
+    }
+
+    private async Task ExtractAudio()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.ExtractAudioAsync(new VideoExtractAudioRequest(_uploadedFile.Key, _audioFormat));
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task SplitVideo()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.SplitVideoAsync(new VideoSplitRequest(_uploadedFile.Key, _splitParts));
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task CompressVideo()
+    {
+        if (_uploadedFile == null) return;
+        _processing = true;
+        try
+        {
+            var job = await Api.CompressVideoAsync(new VideoCompressRequest(_uploadedFile.Key, _compressPreset));
+            _jobs.Insert(0, job);
+            _ = PollJobs();
+        }
+        finally { _processing = false; }
+    }
+
+    private async Task PollJobs()
+    {
+        while (_jobs.Any(j => j.Status is "pending" or "processing" or "submitted"))
+        {
+            await Task.Delay(3000);
+            for (int i = 0; i < _jobs.Count; i++)
+                if (_jobs[i].Status is "pending" or "processing" or "submitted")
+                    try { _jobs[i] = await Api.GetVideoJobStatusAsync(_jobs[i].JobId); } catch { }
+            StateHasChanged();
+        }
+    }
+
+    private async Task Download(string jobId)
+    {
+        var url = await Api.GetVideoJobDownloadUrlAsync(jobId);
+        await JS.InvokeVoidAsync("open", url, "_blank");
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] s = { "B", "KB", "MB", "GB" };
+        int i = 0; double d = bytes;
+        while (d >= 1024 && i < s.Length - 1) { i++; d /= 1024; }
+        return $"{d:0.#} {s[i]}";
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "completed" => "badge-green", "failed" => "badge-red", "processing" => "badge-yellow", _ => "badge-blue"
+    };
+}

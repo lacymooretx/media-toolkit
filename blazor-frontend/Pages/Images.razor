@@ -1,0 +1,301 @@
+@page "/images"
+@attribute [Authorize]
+@inject ApiService Api
+@inject IJSRuntime JS
+
+<PageTitle>Images - Media Toolkit</PageTitle>
+
+<h2 class="mb-2">Image Converter</h2>
+<p class="text-muted mb-3">Convert images between formats, resize, and adjust quality.</p>
+
+<div class="grid-2">
+    <div class="card">
+        <h3 class="card-title mb-2">Upload Images</h3>
+        <div class="dropzone" style="position: relative;">
+            <InputFile OnChange="HandleFileSelected" multiple accept="image/*,.svg"
+                       style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;" />
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <p>Drop images here or click to browse</p>
+            <p class="hint">PNG, JPG, WEBP, GIF, BMP, TIFF, SVG</p>
+        </div>
+
+        @if (_files.Count > 0)
+        {
+            <div class="file-list mt-2">
+                @foreach (var file in _files)
+                {
+                    <div class="file-item @(file.Selected ? "selected" : "")" @onclick="() => ToggleFile(file)">
+                        <div class="file-info">
+                            <input type="checkbox" checked="@file.Selected" @onclick:stopPropagation />
+                            <span class="file-name">@file.Name</span>
+                            <span class="file-meta">@FormatBytes(file.Size)</span>
+                        </div>
+                        <button class="icon-btn danger" @onclick="() => RemoveFile(file)" @onclick:stopPropagation>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                <polyline points="3 6 5 6 21 6"/>
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                            </svg>
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="card">
+        <h3 class="card-title mb-2">Conversion Settings</h3>
+
+        <div class="form-group">
+            <label class="form-label">Target Format</label>
+            <select class="form-select" @bind="_targetFormat">
+                <option value="png">PNG</option>
+                <option value="jpg">JPG</option>
+                <option value="webp">WebP</option>
+                <option value="gif">GIF</option>
+                <option value="bmp">BMP</option>
+                <option value="svg">SVG (Vector)</option>
+            </select>
+        </div>
+
+        @if (_targetFormat == "svg")
+        {
+            <div class="alert alert-info mb-2">
+                <strong>Note:</strong> SVG conversion works best with logos, icons, and simple graphics. Photos will produce abstract results.
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Threshold (@_svgThreshold)</label>
+                <input type="range" class="form-input" min="0" max="255" step="1" @bind="_svgThreshold" />
+                <span class="hint">Lower = more black, Higher = more white</span>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Noise Suppression (@_svgTurdsize px)</label>
+                <input type="range" class="form-input" min="0" max="20" step="1" @bind="_svgTurdsize" />
+                <span class="hint">Remove speckles smaller than this</span>
+            </div>
+        }
+        else
+        {
+            <div class="form-group">
+                <label class="form-label">Quality (@_quality%)</label>
+                <input type="range" class="form-input" min="10" max="100" step="5" @bind="_quality" />
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Resize Width (optional)</label>
+                <input type="number" class="form-input" placeholder="Auto" @bind="_resizeWidth" />
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Resize Height (optional)</label>
+                <input type="number" class="form-input" placeholder="Auto" @bind="_resizeHeight" />
+            </div>
+        }
+
+        <button class="btn btn-primary" @onclick="StartConversion" disabled="@(!CanConvert)">
+            @if (_converting)
+            {
+                <span class="spinner" style="width:16px;height:16px;margin-right:0.5rem"></span>
+            }
+            Convert Selected (@SelectedCount)
+        </button>
+    </div>
+</div>
+
+@if (_jobs.Count > 0)
+{
+    <div class="card mt-2">
+        <h3 class="card-title mb-2">Conversion Jobs</h3>
+        <div class="file-list">
+            @foreach (var job in _jobs)
+            {
+                <div class="job-item">
+                    <div class="job-info">
+                        <span class="job-id">@job.JobId[..8]...</span>
+                        <span class="badge @GetStatusBadge(job.Status)">@job.Status</span>
+                    </div>
+                    @if (job.Status == "completed")
+                    {
+                        <button class="btn btn-secondary" @onclick="() => DownloadResult(job.JobId)">Download</button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private class FileItem
+    {
+        public string Name { get; set; } = "";
+        public long Size { get; set; }
+        public string Key { get; set; } = "";
+        public bool Selected { get; set; } = true;
+        public bool Uploading { get; set; }
+        public int Progress { get; set; }
+    }
+
+    private List<FileItem> _files = new();
+    private List<JobStatus> _jobs = new();
+    private string _targetFormat = "png";
+    private int _quality = 85;
+    private int? _resizeWidth;
+    private int? _resizeHeight;
+    private bool _converting;
+    // SVG-specific options
+    private int _svgThreshold = 128;
+    private int _svgTurdsize = 2;
+
+    private int SelectedCount => _files.Count(f => f.Selected && !string.IsNullOrEmpty(f.Key));
+    private bool CanConvert => SelectedCount > 0 && !_converting;
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        foreach (var file in e.GetMultipleFiles(10))
+        {
+            await UploadFile(file);
+        }
+    }
+
+    private async Task UploadFile(IBrowserFile browserFile)
+    {
+        var fileItem = new FileItem
+        {
+            Name = browserFile.Name,
+            Size = browserFile.Size,
+            Uploading = true
+        };
+        _files.Add(fileItem);
+        StateHasChanged();
+
+        try
+        {
+            // Initialize upload session
+            var session = await Api.InitUploadAsync(browserFile.Name, browserFile.Size, browserFile.ContentType);
+
+            // Upload chunks
+            using var stream = browserFile.OpenReadStream(maxAllowedSize: 100 * 1024 * 1024);
+            var buffer = new byte[session.ChunkSize];
+            int chunkIndex = 0;
+
+            while (true)
+            {
+                var bytesRead = await stream.ReadAsync(buffer);
+                if (bytesRead == 0) break;
+
+                var chunk = new byte[bytesRead];
+                Array.Copy(buffer, chunk, bytesRead);
+
+                var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(chunk));
+                await Api.UploadChunkAsync(session.SessionId, chunkIndex, chunk, hash);
+
+                fileItem.Progress = (int)((chunkIndex + 1) * 100 / session.TotalChunks);
+                StateHasChanged();
+
+                chunkIndex++;
+            }
+
+            // Complete upload
+            var uploadedFile = await Api.CompleteUploadAsync(session.SessionId);
+            fileItem.Key = uploadedFile.Key;
+            fileItem.Uploading = false;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Upload error: {ex.Message}");
+            _files.Remove(fileItem);
+        }
+
+        StateHasChanged();
+    }
+
+    private void ToggleFile(FileItem file) => file.Selected = !file.Selected;
+
+    private void RemoveFile(FileItem file) => _files.Remove(file);
+
+    private async Task StartConversion()
+    {
+        _converting = true;
+        StateHasChanged();
+
+        try
+        {
+            foreach (var file in _files.Where(f => f.Selected && !string.IsNullOrEmpty(f.Key)))
+            {
+                var request = new ImageConvertRequest(
+                    file.Key,
+                    _targetFormat,
+                    _targetFormat == "svg" ? null : _quality,
+                    _targetFormat == "svg" ? null : _resizeWidth,
+                    _targetFormat == "svg" ? null : _resizeHeight,
+                    _targetFormat == "svg" ? _svgThreshold : null,
+                    _targetFormat == "svg" ? _svgTurdsize : null
+                );
+
+                var job = await Api.ConvertImageAsync(request);
+                _jobs.Insert(0, job);
+            }
+
+            // Poll for job completion
+            _ = PollJobs();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Conversion error: {ex.Message}");
+        }
+        finally
+        {
+            _converting = false;
+        }
+    }
+
+    private async Task PollJobs()
+    {
+        while (_jobs.Any(j => j.Status == "pending" || j.Status == "processing" || j.Status == "submitted"))
+        {
+            await Task.Delay(2000);
+
+            for (int i = 0; i < _jobs.Count; i++)
+            {
+                if (_jobs[i].Status == "pending" || _jobs[i].Status == "processing" || _jobs[i].Status == "submitted")
+                {
+                    try
+                    {
+                        _jobs[i] = await Api.GetImageJobStatusAsync(_jobs[i].JobId);
+                    }
+                    catch { }
+                }
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task DownloadResult(string jobId)
+    {
+        var url = await Api.GetImageJobDownloadUrlAsync(jobId);
+        await JS.InvokeVoidAsync("open", url, "_blank");
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB" };
+        int order = 0;
+        double size = bytes;
+        while (size >= 1024 && order < sizes.Length - 1) { order++; size /= 1024; }
+        return $"{size:0.#} {sizes[order]}";
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "completed" => "badge-green",
+        "failed" => "badge-red",
+        "processing" => "badge-yellow",
+        _ => "badge-blue"
+    };
+}

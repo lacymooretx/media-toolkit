@@ -1,0 +1,128 @@
+@page "/"
+@attribute [Authorize]
+@inject ApiService Api
+@inject AuthStateProvider AuthState
+
+<PageTitle>Dashboard - Media Toolkit</PageTitle>
+
+<div class="mb-3">
+    <h2>Welcome, @GetFirstName()</h2>
+    <p class="text-muted">Here's your activity overview</p>
+</div>
+
+@if (_loading)
+{
+    <div class="loading-container" style="height: 200px">
+        <div class="spinner"></div>
+    </div>
+}
+else
+{
+    <div class="stat-grid">
+        <div class="stat-card">
+            <div class="label">Total Operations</div>
+            <div class="value">@(_stats?.TotalOperations ?? 0)</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">AI Operations</div>
+            <div class="value">@(_stats?.AiOperations ?? 0)</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">AI Cost</div>
+            <div class="value">$@(_stats?.AiCostUsd ?? "0.00")</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Files</div>
+            <div class="value">@_files.Count</div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="card">
+            <h3 class="card-title mb-2">Quick Actions</h3>
+            <div class="grid-2">
+                <a href="images" class="stat-card" style="text-decoration: none;">
+                    <div class="label">Convert Images</div>
+                </a>
+                <a href="pdfs" class="stat-card" style="text-decoration: none;">
+                    <div class="label">Merge PDFs</div>
+                </a>
+                <a href="videos" class="stat-card" style="text-decoration: none;">
+                    <div class="label">Extract Audio</div>
+                </a>
+                <a href="ai" class="stat-card" style="text-decoration: none;">
+                    <div class="label">Generate AI Image</div>
+                </a>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3 class="card-title mb-2">Recent Files</h3>
+            @if (_files.Count == 0)
+            {
+                <p class="text-muted text-center">No files uploaded yet</p>
+            }
+            else
+            {
+                <div class="file-list">
+                    @foreach (var file in _files.Take(5))
+                    {
+                        <div class="file-item">
+                            <div class="file-info">
+                                <span class="file-name">@file.Filename</span>
+                                <span class="file-meta">@FormatBytes(file.Size)</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private UsageStats? _stats;
+    private List<StoredFileInfo> _files = new();
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var statsTask = Api.GetUsageStatsAsync();
+            var filesTask = Api.ListFilesAsync();
+
+            await Task.WhenAll(statsTask, filesTask);
+
+            _stats = await statsTask;
+            _files = await filesTask;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading dashboard: {ex.Message}");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private string GetFirstName()
+    {
+        var name = AuthState.CurrentUser?.Name ?? "User";
+        return name.Split(' ').FirstOrDefault() ?? name;
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB" };
+        int order = 0;
+        double size = bytes;
+        while (size >= 1024 && order < sizes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+        return $"{size:0.#} {sizes[order]}";
+    }
+}

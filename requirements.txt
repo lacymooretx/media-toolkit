@@ -1,0 +1,41 @@
+# Core
+fastapi==0.115.6
+email-validator==2.2.0
+python-multipart==0.0.20
+uvicorn[standard]==0.34.0
+pydantic==2.10.3
+pydantic-settings==2.7.0
+
+# Database
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+greenlet==3.1.1
+
+# Redis
+redis[hiredis]==5.2.1
+
+# HTTP client
+httpx==0.28.1
+
+# S3/MinIO storage (aioboto3 brings compatible boto3/botocore)
+aioboto3==13.2.0
+minio==7.2.12
+
+# Authentication
+msal==1.31.0
+python-jose[cryptography]==3.3.0
+itsdangerous==2.2.0
+
+# Task queue
+celery[redis]==5.4.0
+
+# Image processing
+Pillow==11.0.0
+pillow-heif==0.21.0
+CairoSVG==2.7.1
+
+# PDF processing
+pypdf==5.1.0
+
+# AI/Gemini
+google-generativeai==0.8.3
