@@ -441,7 +441,7 @@ async def cancel_upload(
 
 
 # File management endpoints
-@router.get("/files", response_model=FileListResponse)
+@router.get("/files", response_model=list[FileInfo])
 async def list_files(
     current_user: Annotated[UserInfo, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -454,20 +454,17 @@ async def list_files(
     )
     files = result.scalars().all()
 
-    return FileListResponse(
-        files=[
-            FileInfo(
-                id=f.id,
-                key=f.storage_key,
-                filename=f.filename,
-                size=f.size,
-                content_type=f.content_type,
-                created_at=f.created_at,
-            )
-            for f in files
-        ],
-        total=len(files),
-    )
+    return [
+        FileInfo(
+            id=f.id,
+            key=f.storage_key,
+            filename=f.filename,
+            size=f.size,
+            content_type=f.content_type,
+            created_at=f.created_at,
+        )
+        for f in files
+    ]
 
 
 @router.get("/files/{file_id}/download", response_model=DownloadUrlResponse)
